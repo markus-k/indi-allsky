@@ -8,7 +8,6 @@ from logging.config import dictConfig
 #from sqlalchemy.pool import NullPool
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
-from flask_migrate import Migrate
 from flask_wtf.csrf import CSRFProtect
 
 from flask_login import LoginManager
@@ -22,7 +21,6 @@ except ModuleNotFoundError:
 
 
 db = SQLAlchemy()
-migrate = Migrate()
 csrf = CSRFProtect()
 
 from .views import bp_allsky  # noqa: E402
@@ -120,7 +118,12 @@ def create_app():
     csrf.exempt(bp_actionapi_allsky)  # disable CSRF for actionapi views
 
     db.init_app(app)
-    migrate.init_app(app, db, directory=app.config['MIGRATION_FOLDER'])
+
+    # Flask-Migrate and alembic use more than 10MB and are only needed by the `flask db` commands.
+    # The variable is set by the flask command before the application is created
+    if os.environ.get('FLASK_RUN_FROM_CLI') == 'true':
+        from flask_migrate import Migrate
+        Migrate().init_app(app, db, directory=app.config['MIGRATION_FOLDER'])
 
 
     login_manager = LoginManager()
