@@ -2,6 +2,7 @@ import os
 import time
 from pathlib import Path
 import subprocess
+import psutil
 import logging
 
 from . import timelapse_preprocessor
@@ -19,6 +20,24 @@ class TimelapseGenerator(object):
 
     ### jellyfin-ffmpeg
     #ffmpeg_bin = '/usr/lib/jellyfin-ffmpeg/ffmpeg'
+
+
+    ### x264 buffers a lot of uncompressed frames, by default more than 2.5GB for a 12MP image
+    ### Measured with ffmpeg 7.1 and 4 cores
+    x264_memory_profiles = (
+        # bytes per pixel, half size, options
+        (240, False, []),  # default
+        (105, False, ['-x264-params', 'sliced-threads=1:rc-lookahead=10']),  # same quality
+        (55, False, ['-tune', 'zerolatency']),  # slightly lower quality
+        (31, True, ['-x264-params', 'sliced-threads=1:rc-lookahead=10']),
+        (18, True, ['-tune', 'zerolatency']),
+    )
+
+    # decoded images waiting to be scaled
+    scale_bytes_per_pixel = 12
+
+    # these would conflict with or be overridden by the memory options
+    x264_user_options = ('-tune', '-x264-params', '-x264opts', '-rc-lookahead')
 
 
     def __init__(
@@ -96,6 +115,99 @@ class TimelapseGenerator(object):
         return self._pre_processor
 
 
+    def _getMemoryOptions(self, file_list):
+        """Reduce the memory used by x264 if it needs more than a third of the system memory
+
+        Returns the ffmpeg input options and output options
+        """
+        if self.codec != 'libx264':
+            return [], []
+
+        if any(o in self.x264_user_options for o in self.ffmpeg_extra_options.split()):
+            return [], []
+
+
+        try:
+            image_size, video_size = self._getVideoSize(file_list[0])
+        except (IndexError, OSError) as e:
+            logger.error('Unable to detect timelapse image size: %s', str(e))
+            return [], []
+
+
+        memory_limit = psutil.virtual_memory().total / 3
+
+        memory_scale = 0
+        if video_size != image_size:
+            memory_scale = image_size[0] * image_size[1] * self.scale_bytes_per_pixel
+
+
+        # The jpeg decoder can directly output half size images.  The result must be divisible by 2
+        half_size_supported = (
+            not self.vf_scale
+            and not self.video_filter
+            and self.pre_processor.image_file_type in ('jpg', 'jpeg')
+            and image_size[0] % 4 == 0
+            and image_size[1] % 4 == 0
+        )
+
+
+        for bytes_per_pixel, half_size, options in self.x264_memory_profiles:
+            if half_size and not half_size_supported:
+                break
+
+            profile = (half_size, options)
+            memory_estimate = (video_size[0] * video_size[1] * bytes_per_pixel) + memory_scale
+            if memory_estimate < memory_limit:
+                break
+
+
+        half_size, options = profile
+
+        if options:
+            logger.warning(
+                'Not enough memory for default x264 options, using %s (estimated %d MB)',
+                ' '.join(options),
+                memory_estimate / 1024 / 1024,
+            )
+
+        if half_size:
+            logger.warning('Timelapse is reduced to half size, set FFMPEG scaling to select a different size')
+            return ['-lowres', '1'], list(options)
+
+        return [], list(options)
+
+
+    def _getVideoSize(self, image_file):
+        """Returns the size of the image and the size of the video"""
+        from PIL import Image
+
+        with Image.open(str(image_file)) as img:  # only reads the header
+            width, height = img.size
+
+
+        if self.video_filter:
+            # unknown output size, assume it is not scaled
+            return (width, height), (width, height)
+
+
+        try:
+            scale_width, scale_height = [int(x) for x in self.vf_scale.split(':')]
+        except ValueError:
+            # not scaled or an ffmpeg expression
+            return (width, height), (width, height)
+
+
+        # zero or negative values are calculated by ffmpeg
+        if scale_width <= 0 and scale_height <= 0:
+            return (width, height), (width, height)
+        elif scale_width <= 0:
+            scale_width = int(width * scale_height / height)
+        elif scale_height <= 0:
+            scale_height = int(height * scale_width / width)
+
+        return (width, height), (scale_width, scale_height)
+
+
     def generate(self, video_file, file_list, preserve_order=False):
         video_file_p = Path(video_file)
 
@@ -117,6 +229,9 @@ class TimelapseGenerator(object):
         # process images
         self.pre_processor.main(file_list_ordered)
         seqfolder = self.pre_processor.seqfolder
+
+
+        memory_input_options, memory_output_options = self._getMemoryOptions(file_list_ordered)
 
 
         start = time.time()
@@ -143,6 +258,11 @@ class TimelapseGenerator(object):
             '-loglevel', 'level+error',
             '-r', '{0:0.2f}'.format(self.framerate),
             '-f', 'image2',
+        ])
+
+        cmd.extend(memory_input_options)
+
+        cmd.extend([
             #'-start_number', '0',
             #'-pattern_type', 'glob',
             '-i', '{0:s}/%05d.{1:s}'.format(str(seqfolder), self.pre_processor.image_file_type),
@@ -163,6 +283,9 @@ class TimelapseGenerator(object):
             logger.warning('Setting FFMPEG scaling option: %s', self.vf_scale)
             cmd.append('-vf')
             cmd.append('scale={0:s}'.format(self.vf_scale))
+
+
+        cmd.extend(memory_output_options)
 
 
         # add extra options

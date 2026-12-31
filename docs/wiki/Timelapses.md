@@ -35,6 +35,18 @@ Peak memory consumption occurs during the ffmpeg multi-threaded encoding pipelin
 | 6224 x 4168 (26MP) | 8 GB               | 4 GB                       | ~5.0 GB            |
 | 9152 x 6944 (64MP) | 16 GB              | 8 GB                       | ~12.0 GB           |
 
+If `x264` would need more than a third of the system memory, indi-allsky automatically selects the first of these options that fits:
+
+| Options                                                 | Video size | Approximate memory | 4056 x 3040 (12MP) |
+| ------------------------------------------------------- | ---------- | ------------------ | ------------------ |
+| (default)                                               | Full       | 240 bytes / pixel  | ~2.8 GB            |
+| `-x264-params sliced-threads=1:rc-lookahead=10`         | Full       | 105 bytes / pixel  | ~1.2 GB            |
+| `-tune zerolatency`                                     | Full       | 55 bytes / pixel   | ~620 MB            |
+| Half size, `sliced-threads=1:rc-lookahead=10`           | Half       | 31 bytes / pixel   | ~370 MB            |
+| Half size, `-tune zerolatency`                          | Half       | 18 bytes / pixel   | ~215 MB            |
+
+The half size options are only used for JPEG images if **FFMPEG Scaling** is not configured. No options are selected if **FFMPEG Extra Options** contains `-tune`, `-x264-params`, `-x264opts` or `-rc-lookahead`.
+
 ---
 
 ## Video Codec Targets
