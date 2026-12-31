@@ -44,6 +44,17 @@ class IndiAllskyAuroraUpdate(object):
     solar_wind_plasma_json_url = 'https://services.swpc.noaa.gov/json/rtsw/rtsw_wind_1m.json'
     solar_wind_plasma_source = 'SOLAR1'  # SOLAR1 (active), ACE, IMAP, DSCOVR
 
+    # the solar wind feeds have thousands of entries with up to 31 fields, only keep these
+    solar_wind_fields = (
+        'source',
+        'time_tag',
+        'bt',
+        'bz_gsm',
+        'proton_density',
+        'proton_speed',
+        'proton_temperature',
+    )
+
     hemi_power_url = 'https://services.swpc.noaa.gov/text/aurora-nowcast-hemi-power.txt'
 
 
@@ -171,6 +182,9 @@ class IndiAllskyAuroraUpdate(object):
             raise AuroraDataUpdateFailure('HTTP error')
 
 
+        # an array is much smaller than 65k lists
+        self.ovation_json_data = {'coordinates' : numpy.asarray(self.ovation_json_data['coordinates'])}
+
         max_ovation, avg_ovation = self.processOvationLocationData(self.ovation_json_data, latitude, longitude)
         logger.info('Max Ovation: %d', max_ovation)
         logger.info('Avg Ovation: %0.2f', avg_ovation)
@@ -208,14 +222,9 @@ class IndiAllskyAuroraUpdate(object):
         long_list = [lon % 360 for lon in long_list]
 
 
-        data_list = list()
-        for i in json_data['coordinates']:
-            #logger.info('%s', i)
-
-            for long_val in long_list:
-                for lat_val in lat_list:
-                    if i[0] == long_val and i[1] == lat_val:
-                        data_list.append(int(i[2]))
+        coordinates = numpy.asarray(json_data['coordinates']).reshape(-1, 3)  # longitude, latitude, score
+        selected = numpy.isin(coordinates[:, 0], long_list) & numpy.isin(coordinates[:, 1], lat_list)
+        data_list = coordinates[selected, 2].astype(int).tolist()
 
 
         #logger.info('Data: %s', data_list)
@@ -301,7 +310,7 @@ class IndiAllskyAuroraUpdate(object):
     def update_solar_wind_mag_data(self, camera_data):
         if not self.solar_wind_mag_json_data:
             try:
-                self.solar_wind_mag_json_data = self.download_json(self.solar_wind_mag_json_url)
+                self.solar_wind_mag_json_data = self.download_json(self.solar_wind_mag_json_url, object_hook=self._filterSolarWindFields)
             except json.JSONDecodeError as e:
                 logger.error('JSON parse error: %s', str(e))
                 raise AuroraDataUpdateFailure from e
@@ -417,7 +426,7 @@ class IndiAllskyAuroraUpdate(object):
     def update_solar_wind_plasma_data(self, camera_data):
         if not self.solar_wind_plasma_json_data:
             try:
-                self.solar_wind_plasma_json_data = self.download_json(self.solar_wind_plasma_json_url)
+                self.solar_wind_plasma_json_data = self.download_json(self.solar_wind_plasma_json_url, object_hook=self._filterSolarWindFields)
             except json.JSONDecodeError as e:
                 logger.error('JSON parse error: %s', str(e))
                 raise AuroraDataUpdateFailure from e
@@ -624,7 +633,11 @@ class IndiAllskyAuroraUpdate(object):
         return last_n_hemi_gw, last_s_hemi_gw
 
 
-    def download_json(self, url):
+    def _filterSolarWindFields(self, entry):
+        return {k : entry[k] for k in self.solar_wind_fields if k in entry}
+
+
+    def download_json(self, url, object_hook=None):
         logger.warning('Downloading %s', url)
 
         r = requests.get(url, allow_redirects=True, verify=True, timeout=(15.0, 30.0))
@@ -633,7 +646,7 @@ class IndiAllskyAuroraUpdate(object):
             logger.error('URL returned %d', r.status_code)
             return None
 
-        json_data = json.loads(r.text)
+        json_data = json.loads(r.text, object_hook=object_hook)
         #logger.warning('Response: %s', json_data)
 
         return json_data
