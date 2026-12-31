@@ -174,3 +174,89 @@ def test_timelapse_codecs_and_filters(tmp_path, monkeypatch, codec):
             if codec == 'h264_qsv':
                 assert '-init_hw_device' in cmd
 
+
+LOOKAHEAD = ['-x264-params', 'sliced-threads=1:rc-lookahead=10']
+ZEROLATENCY = ['-tune', 'zerolatency']
+HALF_SIZE = ['-lowres', '1']
+
+
+@pytest.mark.parametrize('memory_gb, settings, expected', [
+    (16, {}, ([], [])),
+    (4, {}, ([], LOOKAHEAD)),
+    (2, {}, ([], ZEROLATENCY)),
+    (1.5, {}, (HALF_SIZE, LOOKAHEAD)),
+    (1, {}, (HALF_SIZE, ZEROLATENCY)),
+    (0.5, {}, (HALF_SIZE, ZEROLATENCY)),
+    (4, {'vf_scale': '2028:1520'}, ([], [])),
+    (1, {'vf_scale': '2028:1520'}, ([], ZEROLATENCY)),
+    (2, {'vf_scale': '-2:1520'}, ([], LOOKAHEAD)),
+    (2, {'vf_scale': '2028:-2'}, ([], LOOKAHEAD)),
+    (1, {'vf_scale': 'iw*.5:ih*.5'}, ([], ZEROLATENCY)),  # not evaluated
+    (1, {'video_filter': 'crop=100:100'}, ([], ZEROLATENCY)),
+    (1, {'codec': 'h264_v4l2m2m'}, ([], [])),
+    (1, {'ffmpeg_extra_options': '-level 3.1'}, (HALF_SIZE, ZEROLATENCY)),
+    (1, {'ffmpeg_extra_options': '-level 3.1 -tune film'}, ([], [])),
+])
+def test_timelapse_memory_options(tmp_path, monkeypatch, memory_gb, settings, expected):
+    image = tmp_path / 'image.jpg'
+    cv2.imwrite(str(image), np.zeros((3040, 4056), dtype=np.uint8))
+    monkeypatch.setattr('psutil.virtual_memory', lambda: MagicMock(total=memory_gb * 1024 ** 3))
+
+    generator = TimelapseGenerator({'IMAGE_FILE_TYPE': 'jpg'})
+    for name, value in settings.items():
+        setattr(generator, name, value)
+
+    assert generator._getMemoryOptions([image]) == expected
+
+
+@pytest.mark.parametrize('suffix, size', [('png', (128, 96)), ('jpg', (130, 96)), ('jpg', (128, 98))])
+def test_timelapse_half_size_not_supported(tmp_path, monkeypatch, suffix, size):
+    image = tmp_path / 'image.{0:s}'.format(suffix)
+    cv2.imwrite(str(image), np.zeros((size[1], size[0]), dtype=np.uint8))
+    monkeypatch.setattr('psutil.virtual_memory', lambda: MagicMock(total=1))
+
+    generator = TimelapseGenerator({'IMAGE_FILE_TYPE': suffix})
+    assert generator._getMemoryOptions([image]) == ([], ZEROLATENCY)
+
+
+def test_timelapse_memory_options_unreadable_image(tmp_path):
+    image = tmp_path / 'image.jpg'
+    image.write_bytes(b'not an image')
+    generator = TimelapseGenerator({'IMAGE_FILE_TYPE': 'jpg'})
+
+    assert generator._getMemoryOptions([image]) == ([], [])
+    assert generator._getMemoryOptions([]) == ([], [])
+
+
+@pytest.mark.skipif(shutil.which('ffmpeg') is None, reason='ffmpeg not installed')
+@pytest.mark.parametrize('bytes_per_pixel, expected_size', [
+    (300, (128, 96)),
+    (110, (128, 96)),
+    (60, (128, 96)),
+    (35, (64, 48)),
+    (1, (64, 48)),
+])
+def test_timelapse_memory_options_with_ffmpeg(tmp_path, monkeypatch, bytes_per_pixel, expected_size):
+    total = 128 * 96 * bytes_per_pixel * 3
+    monkeypatch.setattr('psutil.virtual_memory', lambda: MagicMock(total=total))
+
+    file_list = []
+    for i in range(5):
+        f = tmp_path / 'img{0:d}.jpg'.format(i)
+        cv2.imwrite(str(f), np.full((96, 128, 3), 40 * i, dtype=np.uint8))
+        file_list.append(f)
+
+    generator = TimelapseGenerator({'IMAGE_FOLDER': str(tmp_path), 'IMAGE_FILE_TYPE': 'jpg'})
+    generator.ffmpeg_extra_options = '-level 3.1'
+    out_video = tmp_path / 'output.mp4'
+    generator.generate(str(out_video), file_list, preserve_order=True)
+
+    video = cv2.VideoCapture(str(out_video))
+    size = (video.get(cv2.CAP_PROP_FRAME_WIDTH), video.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    frames = 0
+    while video.read()[0]:
+        frames += 1
+    video.release()
+
+    assert size == expected_size
+    assert frames == 5
