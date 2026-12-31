@@ -31,7 +31,7 @@ from ..exceptions import CameraException
 logger = logging.getLogger('indi_allsky')
 
 
-app = create_app()
+app = create_app(web=False)
 
 
 class IndiClient(PyIndi.BaseClient):

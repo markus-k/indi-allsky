@@ -29,7 +29,7 @@ from .version import __config_level__
 from .exceptions import ConfigSaveException
 
 
-app = create_app()
+app = create_app(web=False)
 
 logger = logging.getLogger('indi_allsky')
 

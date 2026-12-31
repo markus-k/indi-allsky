@@ -231,7 +231,7 @@ def test_oidc_registered_when_client_id_set(flask_app):
     """When OIDC_CLIENT_ID is configured, oauth.register is called.
     Covers __init__.py lines 135-156.
     """
-    from indi_allsky.flask import oauth
+    from indi_allsky.flask.oidc import oauth
 
     if oauth is None:
         pytest.skip("authlib not installed")
@@ -384,7 +384,7 @@ def test_refresh_oidc_token_expired_no_refresh_token_forces_logout(flask_app, db
     """
     from passlib.hash import argon2
     from indi_allsky.flask.models import IndiAllSkyDbUserTable
-    from indi_allsky.flask import oauth
+    from indi_allsky.flask.oidc import oauth
 
     if oauth is None:
         pytest.skip("authlib not installed")
@@ -481,7 +481,7 @@ def test_create_app_with_oidc_branches(tmp_path, monkeypatch):
     }))
     monkeypatch.setenv('INDI_ALLSKY_FLASK_CONFIG', str(cfg1))
 
-    with patch('indi_allsky.flask.oauth.register') as mock_reg:
+    with patch('indi_allsky.flask.oidc.oauth.register') as mock_reg:
         app1 = create_app()
         assert app1 is not None
         mock_reg.assert_called_once()
@@ -504,7 +504,7 @@ def test_create_app_with_oidc_branches(tmp_path, monkeypatch):
     }))
     monkeypatch.setenv('INDI_ALLSKY_FLASK_CONFIG', str(cfg2))
 
-    with patch('indi_allsky.flask.oauth.register') as mock_reg2:
+    with patch('indi_allsky.flask.oidc.oauth.register') as mock_reg2:
         app2 = create_app()
         assert app2 is not None
         mock_reg2.assert_called_once()
