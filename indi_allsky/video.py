@@ -37,6 +37,7 @@ from .satellite_download import IndiAllskyUpdateSatelliteData
 from .maskProcessing import MaskProcessor
 from .backup import IndiAllskyDatabaseBackup
 from .events import broadcast_media_complete
+from .lowmem import release_memory
 
 from .worker_init import configure_worker_logging
 from .flask import create_app
@@ -340,6 +341,8 @@ class VideoWorker(Process):
         except (KeyError, TypeError, ValueError):
             logger.exception('Video task %d failed while processing action %s', task.id, action)
             task.setFailed('Video task failed; check logs')
+        finally:
+            release_memory()
 
 
     def _loadAsi676mcCalibrationDatabase(self, source_details, progress_callback):

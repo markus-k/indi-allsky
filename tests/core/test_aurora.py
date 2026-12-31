@@ -190,6 +190,49 @@ def test_download_json_success(mock_get, aurora):
 
 
 @patch('indi_allsky.aurora.requests.get')
+def test_solar_wind_only_used_fields_are_kept(mock_get, aurora):
+    entry = {
+        'source': 'SOLAR1',
+        'time_tag': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S'),
+        'bt': 5.0,
+        'bz_gsm': -3.0,
+        'proton_density': 2.0,
+        'proton_speed': 500.0,
+        'proton_temperature': 1000.0,
+    }
+    mock_get.return_value = MagicMock(status_code=200, text=json.dumps([dict(entry, unused=1)]))
+
+    cam_data = {}
+    aurora.update_solar_wind_mag_data(cam_data)
+    aurora.update_solar_wind_plasma_data(cam_data)
+
+    assert aurora.solar_wind_mag_json_data == [entry]
+    assert aurora.solar_wind_plasma_json_data == [entry]
+    assert cam_data == {
+        'AURORA_MAG_BT': 5.0,
+        'AURORA_MAG_GSM_BZ': -3.0,
+        'AURORA_PLASMA_DENSITY': 2.0,
+        'AURORA_PLASMA_SPEED': 500.0,
+        'AURORA_PLASMA_TEMP': 1000,
+    }
+
+
+@patch('indi_allsky.aurora.requests.get')
+def test_ovation_data_is_reused_for_the_next_camera(mock_get, aurora):
+    mock_get.return_value = MagicMock(
+        status_code=200,
+        text=json.dumps({'coordinates': [[10, 20, 5], [100, 20, 7]]}),
+    )
+
+    cam_1, cam_2 = {}, {}
+    aurora.update_ovation(cam_1, 20.0, 10.0)
+    aurora.update_ovation(cam_2, 20.0, 100.0)
+
+    assert (cam_1['OVATION_MAX'], cam_2['OVATION_MAX']) == (5, 7)
+    mock_get.assert_called_once()
+
+
+@patch('indi_allsky.aurora.requests.get')
 def test_download_json_error(mock_get, aurora):
     mock_response = MagicMock()
     mock_response.status_code = 404
