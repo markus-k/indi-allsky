@@ -10,23 +10,9 @@ from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 from flask_wtf.csrf import CSRFProtect
 
-from flask_login import LoginManager
-
-
-try:
-    from authlib.integrations.flask_client import OAuth
-    oauth = OAuth()
-except ModuleNotFoundError:
-    oauth = None
-
 
 db = SQLAlchemy()
 csrf = CSRFProtect()
-
-from .views import bp_allsky  # noqa: E402
-from .auth_views import bp_auth_allsky  # noqa: E402
-from .syncapi_views import bp_syncapi_allsky  # noqa: E402
-from .actionapi_views import bp_actionapi_allsky  # noqa: E402
 
 
 dictConfig({
@@ -89,8 +75,12 @@ def _sqlite_pragma_on_connect(dbapi_con, con_record):
     #dbapi_con.execute('PRAGMA foreign_keys=ON')
 
 
-def create_app():
-    """Construct the core application."""
+def create_app(web=True):
+    """Construct the core application.
+
+    The capture processes only need the configuration and the database.  With web=False, the views,
+    forms, and authentication are not imported, which saves memory in every process.
+    """
     mimetypes.add_type('application/javascript', '.js')
     app = Flask(
         __name__,
@@ -107,16 +97,6 @@ def create_app():
     #    "poolclass" : NullPool,  # disable connection pooling
     #}
 
-    csrf.init_app(app)
-
-    app.register_blueprint(bp_allsky)
-    app.register_blueprint(bp_auth_allsky)
-    app.register_blueprint(bp_syncapi_allsky)
-    app.register_blueprint(bp_actionapi_allsky)
-
-    csrf.exempt(bp_syncapi_allsky)  # disable CSRF for syncapi views
-    csrf.exempt(bp_actionapi_allsky)  # disable CSRF for actionapi views
-
     db.init_app(app)
 
     # Flask-Migrate and alembic use more than 10MB and are only needed by the `flask db` commands.
@@ -125,6 +105,45 @@ def create_app():
         from flask_migrate import Migrate
         Migrate().init_app(app, db, directory=app.config['MIGRATION_FOLDER'])
 
+    if web:
+        _init_web(app)
+
+
+    with app.app_context():
+        from sqlalchemy import event
+
+        if db.engine.dialect.name == 'sqlite':
+            event.listen(db.engine, 'connect', _sqlite_pragma_on_connect)
+
+        #from . import views  # noqa: F401
+
+        #db.create_all()  # Create sql tables for our data models
+
+        return app
+
+
+def _init_web(app):
+    """Setup everything needed to serve requests"""
+    from flask_login import LoginManager
+
+    from .oidc import oauth
+    from .views import bp_allsky
+    from .auth_views import bp_auth_allsky
+    from .syncapi_views import bp_syncapi_allsky
+    from .actionapi_views import bp_actionapi_allsky
+
+
+    csrf.init_app(app)
+
+    app.add_template_filter(basename)
+
+    app.register_blueprint(bp_allsky)
+    app.register_blueprint(bp_auth_allsky)
+    app.register_blueprint(bp_syncapi_allsky)
+    app.register_blueprint(bp_actionapi_allsky)
+
+    csrf.exempt(bp_syncapi_allsky)  # disable CSRF for syncapi views
+    csrf.exempt(bp_actionapi_allsky)  # disable CSRF for actionapi views
 
     login_manager = LoginManager()
     login_manager.login_view = 'auth_indi_allsky.login_view'
@@ -291,19 +310,5 @@ def create_app():
         return response
 
 
-    with app.app_context():
-        from sqlalchemy import event
-
-        if db.engine.dialect.name == 'sqlite':
-            event.listen(db.engine, 'connect', _sqlite_pragma_on_connect)
-
-        #from . import views  # noqa: F401
-
-        #db.create_all()  # Create sql tables for our data models
-
-        return app
-
-
-@bp_allsky.app_template_filter()
 def basename(p):
     return Path(p).name

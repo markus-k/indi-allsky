@@ -16,7 +16,7 @@ from ..flask import create_app
 logger = logging.getLogger('indi_allsky')
 
 
-app = create_app()
+app = create_app(web=False)
 
 
 class IndiClientPassive(IndiClient):

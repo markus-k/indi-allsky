@@ -63,7 +63,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.expression import false as sa_false
 
 
-app = create_app()
+app = create_app(web=False)
 
 logger = logging.getLogger('indi_allsky')
 

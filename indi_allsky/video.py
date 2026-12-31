@@ -76,7 +76,7 @@ from .exceptions import KeogramMismatchException
 from .exceptions import BackupFailure
 
 
-app = create_app()
+app = create_app(web=False)
 
 logger = logging.getLogger('indi_allsky')
 

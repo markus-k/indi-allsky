@@ -18,7 +18,7 @@ from .flask.models import IndiAllSkyDbCameraTable
 from .flask.models import IndiAllSkyDbLongTermKeogramTable
 
 
-app = create_app()
+app = create_app(web=False)
 
 logger = logging.getLogger('indi_allsky')
 

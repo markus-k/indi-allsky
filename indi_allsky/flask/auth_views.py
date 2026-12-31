@@ -71,7 +71,7 @@ def is_safe_url(url, allowed_hosts, require_https=False):
     return parsed.netloc.lower() in allowed_hosts
 
 from . import db
-from . import oauth
+from .oidc import oauth
 from . import csrf
 
 from .models import IndiAllSkyDbUserTable

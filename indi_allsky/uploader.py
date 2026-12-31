@@ -25,7 +25,7 @@ from sqlalchemy.orm.exc import NoResultFound
 #from .exceptions import TimeOutException
 
 
-app = create_app()
+app = create_app(web=False)
 
 logger = logging.getLogger('indi_allsky')
 
